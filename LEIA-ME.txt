@@ -1,0 +1,47 @@
+CODIGOS DE TESTE - GRUPO 2 - COMUNICACAO DE DADOS (CANAL 30)
+
+IMPORTANTE: nenhum destes codigos e o codigo final do projeto.
+Eles serviram so para testar a montagem e confirmar que o hardware funciona.
+O codigo final vamos escrever juntos, do zero.
+
+O QUE TEM AQUI
+
+teste_conjunto_A
+  Testa o conjunto A sozinho: pisca o LED, confere o radio no SPI,
+  tenta transmitir (para ver se o CE funciona) e le o potenciometro.
+  No final mostra um resumo com OK ou ERRO no Serial Monitor.
+
+teste_conjunto_B
+  Mesmo teste para o conjunto B, com o botao no lugar do potenciometro.
+
+diag_radio
+  Diagnostico do radio. Le os registradores do nRF24L01 direto pelo SPI
+  e indica qual fio provavelmente esta errado (MOSI, MISO, CSN, SCK ou
+  alimentacao). Foi com ele que achamos o fio do D23 que faltava.
+
+projeto_A e projeto_B
+  Codigo de TESTE da comunicacao entre os dois ESP32.
+  NAO SAO OS CODIGOS FINAIS DO PROJETO.
+  Usamos so para provar que a montagem funciona nos dois sentidos:
+  o potenciometro do A controla o brilho do LED do B e o botao do B
+  acende o LED do A. Na mesa, deu 100% de entrega e latencia media
+  de 0,74 ms.
+  Servem de referencia, mas o codigo do projeto vai ser feito pelo grupo.
+
+  No Serial Monitor (115200) eles mostram a cada 3 s um bloco com as
+  medidas separadas em ENVIO, RECEPCAO e CONEXAO.
+  Comandos (digitar e dar Enter): r = zerar, s = tabela, e = erro de CRC.
+
+interface_teste
+  Interface de teste no navegador (abrir no Chrome ou no Edge).
+  Tambem nao e a versao final: a interface do projeto vai ser refeita.
+
+COMO USAR
+
+1. Arduino IDE com o pacote "esp32 by Espressif" e a biblioteca RF24 (TMRh20).
+2. Placa: DOIT ESP32 DEVKIT V1.
+3. Se nenhuma porta COM aparecer, instalar o driver CP210x da Silicon Labs.
+4. Cada pasta e um sketch: abrir o arquivo .ino de dentro da pasta.
+5. Serial Monitor em 115200.
+6. Antes de gravar, fechar o Serial Monitor e a interface, senao a porta
+   fica ocupada.

@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Grupo 2 - Monitor nRF24L01</title>
+<style>
+  body { font-family: Segoe UI, Arial, sans-serif; background: #f2f4f7; margin: 0; color: #1d2430; }
+  header { background: #1d2430; color: #fff; padding: 14px 24px; }
+  header h1 { margin: 0; font-size: 20px; }
+  header p { margin: 4px 0 0; font-size: 13px; color: #b8c0cc; }
+  main { padding: 18px 24px; display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .card { background: #fff; border-radius: 10px; padding: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .full { grid-column: 1 / 3; }
+  h2 { margin: 0 0 10px; font-size: 17px; display: flex; align-items: center; gap: 10px; }
+  .badge { font-size: 12px; padding: 3px 8px; border-radius: 10px; background: #ccc; color: #fff; }
+  .on { background: #1f9d55; } .off { background: #c0392b; } .wait { background: #999; }
+  button { background: #2563eb; color: #fff; border: 0; border-radius: 6px; padding: 7px 12px; cursor: pointer; font-size: 13px; }
+  button.sec { background: #64748b; } button.red { background: #c0392b; }
+  button:disabled { opacity: .5; cursor: default; }
+  .linha { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; font-size: 13px; }
+  input, select { padding: 5px; border: 1px solid #ccd; border-radius: 5px; font-size: 13px; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px; }
+  .stat { background: #f6f8fb; border-radius: 6px; padding: 8px; }
+  .stat span { display: block; font-size: 11px; color: #667; }
+  .stat b { font-size: 18px; }
+  .barra { height: 16px; background: #e5e7eb; border-radius: 8px; overflow: hidden; flex: 1; }
+  .barra div { height: 100%; background: #f59e0b; width: 0%; transition: width .2s; }
+  .led { width: 22px; height: 22px; border-radius: 50%; background: #3b0d0d; border: 2px solid #555; }
+  #log { height: 160px; overflow-y: auto; background: #111827; color: #d1fae5; font-family: Consolas, monospace; font-size: 12px; padding: 8px; border-radius: 6px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+  th, td { border-bottom: 1px solid #e5e7eb; padding: 5px; text-align: center; }
+  th { background: #f6f8fb; }
+  .aviso { background: #fff7ed; border: 1px solid #fdba74; padding: 8px 12px; border-radius: 6px; font-size: 13px; margin-bottom: 10px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Grupo 2 - Monitor da comunicação nRF24L01 (canal 30)</h1>
+  <p>Comunicação de Dados - UTFPR Apucarana - abra no Chrome ou no Edge</p>
+</header>
+
+<main>
+  <div class="card full" id="semSerial" style="display:none">
+    <div class="aviso">Este navegador não tem Web Serial. Abra este arquivo no Google Chrome ou no Microsoft Edge.</div>
+  </div>
+
+  <!-- ESP32 A -->
+  <div class="card">
+    <h2>ESP32 A <span class="badge wait" id="A_porta">desconectado</span> <span class="badge wait" id="A_link">rádio ?</span></h2>
+    <div class="linha">
+      <button id="A_conectar" onclick="conectar('A')">Conectar USB</button>
+      <button class="sec" onclick="enviarCmd('A','s')">Tabela no serial</button>
+      <button class="sec" onclick="enviarCmd('A','r')">Zerar</button>
+      <button class="red" onclick="enviarCmd('A','e')">Injetar erro de CRC</button>
+    </div>
+    <div class="linha">Potenciômetro: <div class="barra"><div id="A_barra"></div></div> <b id="A_pot">-</b></div>
+    <div class="linha">LED do A (botão do B): <div class="led" id="A_led"></div></div>
+    <div class="linha">
+      <label><input type="checkbox" id="A_manual" onchange="mudarManual()"> Controle manual do brilho do B</label>
+      <input type="range" id="A_slider" min="0" max="4095" value="2048" oninput="mudarManual()" style="flex:1">
+    </div>
+    <div class="linha">
+      Intervalo (ms): <input type="number" id="A_int" value="100" min="20" max="5000" style="width:70px">
+      <button class="sec" onclick="enviarCmd('A','i'+document.getElementById('A_int').value)">Aplicar</button>
+      Potência: <select id="A_pa" onchange="enviarCmd('A','p'+this.value)">
+        <option value="0">MIN</option><option value="1" selected>LOW</option><option value="2">HIGH</option><option value="3">MAX</option>
+      </select>
+    </div>
+    <div class="stats" id="A_stats"></div>
+  </div>
+
+  <!-- ESP32 B -->
+  <div class="card">
+    <h2>ESP32 B <span class="badge wait" id="B_porta">desconectado</span> <span class="badge wait" id="B_link">rádio ?</span></h2>
+    <div class="linha">
+      <button id="B_conectar" onclick="conectar('B')">Conectar USB</button>
+      <button class="sec" onclick="enviarCmd('B','s')">Tabela no serial</button>
+      <button class="sec" onclick="enviarCmd('B','r')">Zerar</button>
+      <button class="red" onclick="enviarCmd('B','e')">Injetar erro de CRC</button>
+    </div>
+    <div class="linha">Brilho do LED do B (pot do A): <div class="barra"><div id="B_barra"></div></div> <b id="B_brilho">-</b></div>
+    <div class="linha">Botão do B: <b id="B_botao">-</b></div>
+    <div class="linha">
+      Simular botão:
+      <button class="sec" onclick="enviarCmd('B','b1')">Apertado</button>
+      <button class="sec" onclick="enviarCmd('B','b0')">Solto</button>
+      <button class="sec" onclick="enviarCmd('B','b-1')">Usar botão real</button>
+    </div>
+    <div class="linha">
+      Intervalo (ms): <input type="number" id="B_int" value="100" min="20" max="5000" style="width:70px">
+      <button class="sec" onclick="enviarCmd('B','i'+document.getElementById('B_int').value)">Aplicar</button>
+      Potência: <select id="B_pa" onchange="enviarCmd('B','p'+this.value)">
+        <option value="0">MIN</option><option value="1" selected>LOW</option><option value="2">HIGH</option><option value="3">MAX</option>
+      </select>
+    </div>
+    <div class="stats" id="B_stats"></div>
+  </div>
+
+  <!-- testes de distancia -->
+  <div class="card full">
+    <h2>Testes de desempenho por distância</h2>
+    <div class="linha">
+      Distância (m): <input type="number" id="dist" value="1" step="0.5" style="width:70px">
+      Duração (s): <input type="number" id="duracao" value="30" style="width:60px">
+      <button id="btnTeste" onclick="rodarTeste()">Rodar teste</button>
+      <button class="sec" onclick="registrar()">Registrar agora</button>
+      <button class="sec" onclick="exportarCSV()">Exportar CSV</button>
+      <span id="status_teste"></span>
+    </div>
+    <table>
+      <thead><tr>
+        <th>Dist. (m)</th><th>Disp.</th><th>Enviados</th><th>Com ACK</th><th>Falhas</th><th>Taxa entrega (%)</th>
+        <th>Lat. média (ms)</th><th>Lat. min (ms)</th><th>Lat. max (ms)</th><th>Recebidos</th><th>Perdidos</th>
+        <th>Duplicados</th><th>Erros CRC</th><th>Timeouts</th><th>Reconexões</th>
+      </tr></thead>
+      <tbody id="tabela"></tbody>
+    </table>
+  </div>
+
+  <div class="card full">
+    <h2>Eventos</h2>
+    <div id="log"></div>
+  </div>
+</main>
+
+<script>
+const disp = { A: {}, B: {} };
+const ultimos = { A: null, B: null };
+const medicoes = [];
+
+if (!('serial' in navigator)) document.getElementById('semSerial').style.display = 'block';
+
+const nomes = [
+  ['env', 'Enviados'], ['ok', 'Com ACK'], ['falha', 'Falhas'], ['taxa', 'Taxa entrega %'],
+  ['lat', 'Latência média ms'], ['rx', 'Recebidos'], ['perd', 'Perdidos'], ['dup', 'Duplicados'],
+  ['crc', 'Erros CRC'], ['tmo', 'Timeouts'], ['rec', 'Reconexões'], ['latmax', 'Latência máx ms']
+];
+
+function log(txt) {
+  const el = document.getElementById('log');
+  const hora = new Date().toLocaleTimeString();
+  el.innerHTML += '[' + hora + '] ' + txt + '<br>';
+  el.scrollTop = el.scrollHeight;
+}
+
+async function conectar(id) {
+  try {
+    const porta = await navigator.serial.requestPort();
+    await porta.open({ baudRate: 115200 });
+    disp[id].porta = porta;
+    disp[id].writer = porta.writable.getWriter();
+    document.getElementById(id + '_porta').textContent = 'USB conectado';
+    document.getElementById(id + '_porta').className = 'badge on';
+    document.getElementById(id + '_conectar').disabled = true;
+    log('ESP32 ' + id + ': USB conectado');
+    lerLoop(id, porta);
+    setTimeout(() => enviarCmd(id, 'c'), 1500);
+    setTimeout(() => enviarCmd(id, 'c'), 3000);
+  } catch (e) {
+    log('Erro ao conectar ' + id + ': ' + e.message);
+  }
+}
+
+async function lerLoop(id, porta) {
+  const decoder = new TextDecoderStream();
+  porta.readable.pipeTo(decoder.writable);
+  const reader = decoder.readable.getReader();
+  let buffer = '';
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      let i;
+      while ((i = buffer.indexOf('\n')) >= 0) {
+        const linha = buffer.slice(0, i).trim();
+        buffer = buffer.slice(i + 1);
+        if (linha) tratarLinha(id, linha);
+      }
+    }
+  } catch (e) {
+    log('ESP32 ' + id + ': USB desconectado');
+  }
+  document.getElementById(id + '_porta').textContent = 'desconectado';
+  document.getElementById(id + '_porta').className = 'badge off';
+  document.getElementById(id + '_conectar').disabled = false;
+}
+
+function tratarLinha(id, linha) {
+  if (linha.startsWith('STAT;')) {
+    const d = {};
+    linha.split(';').slice(1).forEach(p => {
+      const [k, v] = p.split('=');
+      d[k] = v;
+    });
+    // o ESP diz quem ele e (dev=A ou dev=B)
+    const dev = d.dev || id;
+    ultimos[dev] = d;
+    atualizar(dev, d);
+  } else if (linha.startsWith('EVT;')) {
+    log('ESP32 ' + id + ': ' + linha.slice(4));
+    if (linha.includes('iniciando')) setTimeout(() => enviarCmd(id, 'c'), 500);
+  } else if (linha.startsWith('==========')) {
+    // ESP voltou para o modo de leitura humana (reiniciou), pede o formato da interface
+    enviarCmd(id, 'c');
+  }
+}
+
+function atualizar(id, d) {
+  const link = document.getElementById(id + '_link');
+  link.textContent = d.con === '1' ? 'rádio conectado' : 'rádio sem conexão';
+  link.className = 'badge ' + (d.con === '1' ? 'on' : 'off');
+
+  if (id === 'A') {
+    const pot = parseInt(d.pot);
+    document.getElementById('A_pot').textContent = pot;
+    document.getElementById('A_barra').style.width = (pot / 4095 * 100) + '%';
+    document.getElementById('A_led').style.background = d.led === '1' ? '#ff2b2b' : '#3b0d0d';
+  } else {
+    const b = parseInt(d.brilho);
+    document.getElementById('B_brilho').textContent = b;
+    document.getElementById('B_barra').style.width = (b / 255 * 100) + '%';
+    let txt = d.botao === '1' ? 'APERTADO' : 'solto';
+    if (d.forcado !== '-1') txt += ' (simulado)';
+    document.getElementById('B_botao').textContent = txt;
+  }
+
+  let html = '';
+  nomes.forEach(([k, nome]) => {
+    let v = d[k];
+    if (k === 'lat' || k === 'latmax') v = (parseFloat(v) / 1000).toFixed(3);
+    html += '<div class="stat"><span>' + nome + '</span><b>' + v + '</b></div>';
+  });
+  document.getElementById(id + '_stats').innerHTML = html;
+}
+
+async function enviarCmd(id, cmd) {
+  if (!disp[id].writer) { log('ESP32 ' + id + ' não está conectado no USB'); return; }
+  await disp[id].writer.write(new TextEncoder().encode(cmd + '\n'));
+}
+
+function mudarManual() {
+  const ativo = document.getElementById('A_manual').checked;
+  const v = document.getElementById('A_slider').value;
+  enviarCmd('A', ativo ? 'm' + v : 'm-1');
+}
+
+function registrar() {
+  const dist = document.getElementById('dist').value;
+  ['A', 'B'].forEach(id => {
+    const d = ultimos[id];
+    if (!d) return;
+    const m = {
+      dist: dist, dev: id, env: d.env, ok: d.ok, falha: d.falha, taxa: d.taxa,
+      lat: (d.lat / 1000).toFixed(3), latmin: (d.latmin / 1000).toFixed(3), latmax: (d.latmax / 1000).toFixed(3),
+      rx: d.rx, perd: d.perd, dup: d.dup, crc: d.crc, tmo: d.tmo, rec: d.rec
+    };
+    medicoes.push(m);
+    const tr = document.createElement('tr');
+    tr.innerHTML = Object.values(m).map(v => '<td>' + v + '</td>').join('');
+    document.getElementById('tabela').appendChild(tr);
+  });
+  log('Medição registrada para ' + dist + ' m');
+}
+
+async function rodarTeste() {
+  const seg = parseInt(document.getElementById('duracao').value);
+  const btn = document.getElementById('btnTeste');
+  const st = document.getElementById('status_teste');
+  btn.disabled = true;
+  await enviarCmd('A', 'r');
+  await enviarCmd('B', 'r');
+  for (let t = seg; t > 0; t--) {
+    st.textContent = 'medindo... ' + t + ' s';
+    await new Promise(r => setTimeout(r, 1000));
+  }
+  await new Promise(r => setTimeout(r, 1200));
+  registrar();
+  st.textContent = 'pronto';
+  btn.disabled = false;
+}
+
+function exportarCSV() {
+  if (medicoes.length === 0) { log('Nenhuma medição para exportar'); return; }
+  const cab = 'distancia_m;dispositivo;enviados;com_ack;falhas;taxa_entrega_pct;lat_media_ms;lat_min_ms;lat_max_ms;recebidos;perdidos;duplicados;erros_crc;timeouts;reconexoes';
+  const linhas = medicoes.map(m => Object.values(m).join(';').replace(/\./g, ','));
+  const blob = new Blob([cab + '\n' + linhas.join('\n')], { type: 'text/csv' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'testes_distancia_grupo2.csv';
+  a.click();
+}
+</script>
+</body>
+</html>

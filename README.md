@@ -267,7 +267,7 @@ Enviados pela interface ou direto no Monitor Serial (115200 baud, terminador de 
 | Arieli Leandro Gutierres | 2669447 |
 | Lais Aya Taniguchi | |
 | Maria Eduarda Cardoso de Oliveira | |
-| Queise Elen Santos Santana | |
+| Queise Elen Santos Santana | 2207257 |
 | Rafael Madureira Torres  | |
 
 **Professor(a):** Marcelo de Oliveira

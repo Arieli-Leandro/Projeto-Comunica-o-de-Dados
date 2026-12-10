@@ -54,7 +54,7 @@ flowchart LR
 
 1. Lê comandos da serial.
 2. Recebe pacotes do rádio e valida o **CRC-8**.
-3. Descarta pacotes duplicados e conta os perdidos pelo número de sequência.
+3. Confere se os campos do pacote são válidos e classifica a sequência: descarta duplicados e atrasados, conta os perdidos e ressincroniza se o outro nó reiniciar.
 4. Envia seu dado periodicamente (o **B** também envia imediatamente quando o botão muda, com *debounce* de 30 ms).
 5. Verifica a conexão: timeout, desconexão e tentativa de reconexão.
 6. Imprime estatísticas.
@@ -86,10 +86,11 @@ Cada pacote tem **7 bytes** (`__attribute__((packed))`):
 
 ### Camadas de proteção
 
-O projeto usa **duas verificações de integridade** em níveis diferentes:
+O projeto usa **três verificações de integridade** em níveis diferentes:
 
 1. **CRC-16 do nRF24L01** (hardware): o rádio descarta quadros corrompidos no ar.
 2. **CRC-8 próprio** (software): valida o conteúdo do pacote já na aplicação. É o que a interface demonstra ao **injetar um erro de CRC** de propósito.
+3. **Validação dos campos** (software): mesmo com o CRC correto, o pacote só é aceito se a origem for o outro nó, o tipo existir e o valor estiver na faixa esperada (potenciômetro de 0 a 4095, botão 0 ou 1). Os recusados são contados como *fora do protocolo*.
 
 ### Controle de conexão
 
@@ -98,6 +99,7 @@ O projeto usa **duas verificações de integridade** em níveis diferentes:
 | **Timeout** | Nada recebido do outro nó por mais de **1 s** |
 | **Desconectado** | **10 falhas seguidas** de envio **ou** mais de **3 s** sem receber |
 | **Reconexão** | A cada **2 s** o rádio é reconfigurado até voltar a comunicar |
+| **Sequência** | Janela das últimas 32 sequências: detecta duplicados mesmo fora de ordem, aguenta a virada de 65535 para 0 e ressincroniza se o outro nó reiniciar |
 | **Ao desconectar** | O LED controlado remotamente é apagado (fail-safe) |
 
 > **Mapeamento do brilho:** o B converte `dado / 16` (0–4095 → 0–255) e aplica com `analogWrite`.
@@ -191,8 +193,9 @@ Arquivo único em HTML + JavaScript, sem dependências, comunicando via **Web Se
 | **Controle manual** | Slider que substitui o potenciômetro do A e comanda o brilho do B |
 | **Simular botão (B)** | Força *apertado*, *solto* ou volta a usar o botão real |
 | **Intervalo de envio** | De 20 a 5000 ms, em cada nó |
-| **Potência do rádio** | MIN, LOW, HIGH ou MAX |
 | **Injetar erro de CRC** | Corrompe o próximo pacote para demonstrar a detecção |
+| **Injetar duplicado** | Reenvia o próximo pacote com a mesma sequência para demonstrar o descarte de duplicados |
+| **Estatísticas** | 16 indicadores ao vivo por dispositivo |
 | **Estatísticas** | 12 indicadores ao vivo por dispositivo |
 | **Log de eventos** | Conexão, timeout, reconexão, CRC, duplicados |
 | **Testes por distância** | Tabela de medições com exportação em CSV |
@@ -206,6 +209,7 @@ Enviados pela interface ou direto no Monitor Serial (115200 baud, terminador de 
 | `s` | A, B | Mostra a tabela de estatísticas |
 | `r` | A, B | Zera as estatísticas |
 | `e` | A, B | Corrompe o próximo pacote (teste de CRC) |
+| `d` | A, B | Reenvia o próximo pacote com a mesma sequência (teste de duplicado) |
 | `i<ms>` | A, B | Intervalo de envio (20–5000), ex.: `i200` |
 | `p<0-3>` | A, B | Potência do rádio (0=MIN … 3=MAX) |
 | `c` | A, B | Modo interface (saída `STAT;` em formato de máquina, 1 s) |
@@ -227,6 +231,10 @@ Enviados pela interface ou direto no Monitor Serial (115200 baud, terminador de 
 | **Recebidos** | Pacotes válidos recebidos |
 | **Perdidos** | Lacunas detectadas pelo número de sequência |
 | **Duplicados** | Pacotes com a mesma sequência, descartados |
+| **Atrasados** | Pacotes que chegaram fora de ordem, depois de uma sequência mais nova (descartados, mas não contam como perdidos) |
+| **Fora do protocolo** | Pacotes com CRC correto mas com origem, tipo ou valor inválidos |
+| **Maior seq. de falhas** | Pior sequência de envios seguidos sem ACK |
+| **Tempo sem conexão** | Tempo total desconectado, desde a queda até a reconexão |
 | **Erros de CRC** | Pacotes rejeitados pelo CRC-8 próprio |
 | **Timeouts** | Vezes que o outro nó ficou mais de 1 s em silêncio |
 | **Reconexões** | Vezes que o enlace caiu e voltou |

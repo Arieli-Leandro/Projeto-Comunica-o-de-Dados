@@ -23,6 +23,14 @@
 #define LIMITE_FALHAS      10
 #define TEMPO_RECONEXAO    2000
 
+// controle de sequencia
+#define JANELA_SEQ   32    // guarda quais das ultimas 32 sequencias ja chegaram
+#define LIMITE_SALTO 1000  // salto maior que isso = o outro no reiniciou
+
+#define SEQ_NOVO      0
+#define SEQ_DUPLICADO 1
+#define SEQ_ATRASADO  2
+
 RF24 radio(PINO_CE, PINO_CSN);
 
 const byte enderecoA[6] = "GRP2A";
@@ -48,6 +56,13 @@ uint32_t errosCrc = 0;
 uint32_t timeouts = 0;
 uint32_t reconexoes = 0;
 uint32_t tentativas = 0;
+uint32_t atrasados = 0;          // chegaram depois de uma sequencia mais nova
+uint32_t invalidos = 0;          // passaram no crc mas com campos fora do protocolo
+uint32_t ressincs = 0;           // vezes que a sequencia do outro no recomecou
+uint32_t maxFalhasSeguidas = 0;  // pior sequencia de falhas de envio
+uint32_t tempoSemConexao = 0;    // ms acumulados desconectado
+uint32_t tentativasQueda = 0;    // tentativas de reconexao na queda atual
+unsigned long inicioQueda = 0;
 uint64_t somaLatencia = 0;
 uint32_t latMin = 0xFFFFFFFF;
 uint32_t latMax = 0;
@@ -55,6 +70,7 @@ uint32_t latMax = 0;
 uint16_t meuSeq = 0;
 uint16_t ultimoSeqRx = 0;
 bool primeiroRx = true;
+uint32_t janelaRx = 0;  // bit i = recebeu a sequencia (ultimoSeqRx - i)
 
 bool conectado = false;
 bool jaConectou = false;
@@ -70,6 +86,9 @@ int nivelPA = 1;
 
 int valorManual = -1;
 bool corromperProximo = false;
+bool duplicarProximo = false;
+Pacote ultimoEnviado;
+bool temUltimo = false;
 int potAtual = 0;
 int ledRemoto = 0;
 
@@ -110,6 +129,9 @@ void resetarEstatisticas() {
   recebidos = 0; duplicados = 0; perdidos = 0;
   errosCrc = 0; timeouts = 0; reconexoes = 0; tentativas = 0;
   somaLatencia = 0; latMin = 0xFFFFFFFF; latMax = 0;
+  atrasados = 0; invalidos = 0; ressincs = 0;
+  maxFalhasSeguidas = 0; tempoSemConexao = 0;
+  if (!conectado) inicioQueda = millis();
   inicioMedida = millis();
   Serial.println("EVT;estatisticas zeradas");
 }
@@ -122,29 +144,23 @@ void marcarConectado() {
     emTimeout = false;
     if (jaConectou) {
       reconexoes++;
-      Serial.println("EVT;reconectado");
+      uint32_t queda = millis() - inicioQueda;
+      tempoSemConexao += queda;
+      Serial.print("EVT;reconectado apos ");
+      Serial.print(queda);
+      Serial.print(" ms (");
+      Serial.print(tentativasQueda);
+      Serial.println(" tentativas)");
     } else {
       Serial.println("EVT;conectado");
     }
     jaConectou = true;
+    tentativasQueda = 0;
   }
 }
 
-void enviar(uint8_t tipo, uint16_t dado) {
-  Pacote p;
-  p.origem = MEU_ID;
-  p.tipo = tipo;
-  p.seq = ++meuSeq;
-  p.dado = dado;
-  p.crc = calcularCrc((uint8_t*)&p, sizeof(p) - 1);
-
-  // usado pra demonstrar o crc proprio: estraga o dado depois de calcular o crc
-  if (corromperProximo) {
-    p.dado ^= 0x0101;
-    corromperProximo = false;
-    Serial.println("EVT;pacote corrompido de proposito");
-  }
-
+// manda um pacote pronto e atualiza as estatisticas de envio
+bool transmitir(Pacote &p) {
   radio.stopListening();
   unsigned long t0 = micros();
   bool ok = radio.write(&p, sizeof(p));
@@ -161,6 +177,40 @@ void enviar(uint8_t tipo, uint16_t dado) {
   } else {
     falhas++;
     falhasSeguidas++;
+    if ((uint32_t)falhasSeguidas > maxFalhasSeguidas) maxFalhasSeguidas = falhasSeguidas;
+    if (falhasSeguidas == LIMITE_FALHAS) {
+      Serial.print("EVT;");
+      Serial.print(LIMITE_FALHAS);
+      Serial.println(" falhas de envio seguidas");
+    }
+  }
+  return ok;
+}
+
+void enviar(uint8_t tipo, uint16_t dado) {
+  Pacote p;
+  p.origem = MEU_ID;
+  p.tipo = tipo;
+  p.seq = ++meuSeq;
+  p.dado = dado;
+  p.crc = calcularCrc((uint8_t*)&p, sizeof(p) - 1);
+  ultimoEnviado = p;
+  temUltimo = true;
+
+  // usado pra demonstrar o crc proprio: estraga o dado depois de calcular o crc
+  if (corromperProximo) {
+    p.dado ^= 0x0101;
+    corromperProximo = false;
+    Serial.println("EVT;pacote corrompido de proposito");
+  }
+
+  transmitir(p);
+
+  // usado pra demonstrar a deteccao de duplicados: reenvia o mesmo pacote (mesma seq)
+  if (duplicarProximo) {
+    duplicarProximo = false;
+    Serial.println("EVT;pacote reenviado com a mesma sequencia de proposito");
+    transmitir(ultimoEnviado);
   }
 }
 
@@ -169,6 +219,52 @@ void tratarPacote(Pacote &p) {
     ledRemoto = p.dado ? 1 : 0;
     digitalWrite(PINO_LED, ledRemoto ? HIGH : LOW);
   }
+}
+
+// segunda verificacao propria: os campos tem que fazer sentido no protocolo
+bool pacoteValido(Pacote &p) {
+  if (p.origem != OUTRO_ID) return false;
+  if (p.tipo == TIPO_POT) return p.dado <= 4095;
+  if (p.tipo == TIPO_BOTAO) return p.dado <= 1;
+  return false;
+}
+
+// decide se a sequencia e nova, repetida ou atrasada
+int classificarSeq(uint16_t seq) {
+  if (primeiroRx) {
+    primeiroRx = false;
+    ultimoSeqRx = seq;
+    janelaRx = 1;
+    return SEQ_NOVO;
+  }
+
+  int16_t dif = (int16_t)(uint16_t)(seq - ultimoSeqRx);  // conta certo mesmo quando a seq passa de 65535 para 0
+
+  if (dif == 0) return SEQ_DUPLICADO;
+
+  if (dif > 0 && dif < LIMITE_SALTO) {
+    perdidos += dif - 1;
+    if (dif >= JANELA_SEQ) janelaRx = 1;
+    else janelaRx = (janelaRx << dif) | 1;
+    ultimoSeqRx = seq;
+    return SEQ_NOVO;
+  }
+
+  if (dif < 0 && -dif < JANELA_SEQ) {
+    uint32_t bit = 1UL << (-dif);
+    if (janelaRx & bit) return SEQ_DUPLICADO;
+    // nao era repetido: tinha sido contado como perdido e chegou fora de ordem
+    janelaRx |= bit;
+    if (perdidos > 0) perdidos--;
+    return SEQ_ATRASADO;
+  }
+
+  // salto grande: o outro no reiniciou ou ficou muito tempo fora
+  ressincs++;
+  Serial.println("EVT;sequencia ressincronizada (o outro no reiniciou?)");
+  ultimoSeqRx = seq;
+  janelaRx = 1;
+  return SEQ_NOVO;
 }
 
 void receber() {
@@ -181,7 +277,11 @@ void receber() {
       Serial.println("EVT;erro de crc detectado, pacote descartado");
       continue;
     }
-    if (p.origem != OUTRO_ID) continue;
+    if (!pacoteValido(p)) {
+      invalidos++;
+      Serial.println("EVT;pacote fora do protocolo descartado");
+      continue;
+    }
 
     ultimoRx = millis();
     if (emTimeout) {
@@ -189,17 +289,21 @@ void receber() {
       Serial.println("EVT;voltou a receber");
     }
 
-    if (!primeiroRx && p.seq == ultimoSeqRx) {
+    int tipoSeq = classificarSeq(p.seq);
+    if (tipoSeq == SEQ_DUPLICADO) {
       duplicados++;
-      Serial.println("EVT;pacote duplicado descartado");
+      Serial.print("EVT;pacote duplicado descartado (seq ");
+      Serial.print(p.seq);
+      Serial.println(")");
       continue;
     }
-    if (!primeiroRx) {
-      uint16_t dif = p.seq - ultimoSeqRx;
-      if (dif > 1 && dif < 1000) perdidos += dif - 1;
+    if (tipoSeq == SEQ_ATRASADO) {
+      // o dado e velho, nao aplica no LED
+      atrasados++;
+      Serial.println("EVT;pacote atrasado descartado");
+      continue;
     }
-    primeiroRx = false;
-    ultimoSeqRx = p.seq;
+
     recebidos++;
     marcarConectado();
     tratarPacote(p);
@@ -219,21 +323,38 @@ void verificarConexao() {
     conectado = false;
     digitalWrite(PINO_LED, LOW);
     ledRemoto = 0;
-    Serial.println("EVT;desconectado");
+    inicioQueda = agora;
+    tentativasQueda = 0;
+    primeiroRx = true;  // depois de voltar, comeca a contar a sequencia de novo
+    if (falhasSeguidas >= LIMITE_FALHAS) Serial.println("EVT;desconectado (falhas de envio seguidas)");
+    else Serial.println("EVT;desconectado (3 s sem receber)");
   }
 
   // tenta reconectar reiniciando o radio
   if (!conectado && agora - ultimaTentativa > TEMPO_RECONEXAO) {
     ultimaTentativa = agora;
+    if (!jaConectou) {
+      // ainda nao achou o outro no: so reconfigura o radio, nao conta como reconexao
+      if (!configurarRadio()) Serial.println("EVT;radio nao responde no SPI");
+      return;
+    }
     tentativas++;
+    tentativasQueda++;
     if (configurarRadio()) {
-      Serial.print("EVT;tentando reconectar (");
-      Serial.print(tentativas);
+      Serial.print("EVT;tentando reconectar (tentativa ");
+      Serial.print(tentativasQueda);
       Serial.println(")");
     } else {
       Serial.println("EVT;radio nao responde no SPI");
     }
   }
+}
+
+// tempo total sem conexao, contando a queda atual se estiver desconectado
+uint32_t semConexaoAgora() {
+  uint32_t t = tempoSemConexao;
+  if (!conectado && jaConectou) t += millis() - inicioQueda;
+  return t;
 }
 
 void mostrarStat() {
@@ -261,6 +382,13 @@ void mostrarStat() {
   Serial.print(";manual="); Serial.print(valorManual);
   Serial.print(";led="); Serial.print(ledRemoto);
   Serial.print(";int="); Serial.print(intervalo);
+  Serial.print(";atr="); Serial.print(atrasados);
+  Serial.print(";inv="); Serial.print(invalidos);
+  Serial.print(";ress="); Serial.print(ressincs);
+  Serial.print(";fseq="); Serial.print(falhasSeguidas);
+  Serial.print(";fmax="); Serial.print(maxFalhasSeguidas);
+  Serial.print(";tent="); Serial.print(tentativas);
+  Serial.print(";semcon="); Serial.print(semConexaoAgora());
   Serial.print(";pa="); Serial.println(nivelPA);
 }
 
@@ -279,6 +407,7 @@ void mostrarTabela() {
   Serial.print("Pacotes enviados ..... "); Serial.println(enviados);
   Serial.print("Pacotes com ACK ...... "); Serial.println(entregues);
   Serial.print("Falhas de envio ...... "); Serial.println(falhas);
+  Serial.print("Maior seq. de falhas . "); Serial.println(maxFalhasSeguidas);
   Serial.print("Taxa de entrega ...... "); Serial.print(taxa, 1); Serial.println(" %");
   Serial.print("Latencia media ....... "); Serial.print(latMedia / 1000.0, 3); Serial.println(" ms");
   Serial.print("Latencia min/max ..... ");
@@ -288,9 +417,14 @@ void mostrarTabela() {
   Serial.print("Perdidos (pela seq) .. "); Serial.println(perdidos);
   Serial.print("Taxa de recepcao ..... "); Serial.print(taxaRx, 1); Serial.println(" %");
   Serial.print("Duplicados ........... "); Serial.println(duplicados);
+  Serial.print("Atrasados ............ "); Serial.println(atrasados);
+  Serial.print("Fora do protocolo .... "); Serial.println(invalidos);
+  Serial.print("Ressincronizacoes .... "); Serial.println(ressincs);
   Serial.print("Erros de CRC proprio . "); Serial.println(errosCrc);
   Serial.print("Timeouts ............. "); Serial.println(timeouts);
   Serial.print("Reconexoes ........... "); Serial.println(reconexoes);
+  Serial.print("Tentativas ........... "); Serial.println(tentativas);
+  Serial.print("Tempo sem conexao .... "); Serial.print(semConexaoAgora() / 1000.0, 1); Serial.println(" s");
   Serial.println("====================================");
   Serial.println();
 }
@@ -316,6 +450,7 @@ void mostrarBloco() {
   Serial.print("  Pacotes enviados ........ "); Serial.println(enviados);
   Serial.print("  Entregues (com ACK) ..... "); Serial.println(entregues);
   Serial.print("  Falhas (sem ACK) ........ "); Serial.println(falhas);
+  Serial.print("  Maior seq. de falhas .... "); Serial.println(maxFalhasSeguidas);
   Serial.print("  Taxa de entrega ......... "); Serial.print(taxa, 1); Serial.println(" %");
   Serial.print("  Latencia media .......... "); Serial.print(latMedia / 1000.0, 3); Serial.println(" ms");
   Serial.print("  Latencia min / max ...... ");
@@ -327,15 +462,18 @@ void mostrarBloco() {
   Serial.print("  Perdidos (pela seq) ..... "); Serial.println(perdidos);
   Serial.print("  Taxa de recepcao ........ "); Serial.print(taxaRx, 1); Serial.println(" %");
   Serial.print("  Duplicados descartados .. "); Serial.println(duplicados);
+  Serial.print("  Atrasados descartados ... "); Serial.println(atrasados);
+  Serial.print("  Fora do protocolo ....... "); Serial.println(invalidos);
   Serial.print("  Erros de CRC proprio .... "); Serial.println(errosCrc);
 
   Serial.println("CONEXAO");
   Serial.print("  Timeouts ................ "); Serial.println(timeouts);
   Serial.print("  Reconexoes .............. "); Serial.println(reconexoes);
+  Serial.print("  Tempo sem conexao ....... "); Serial.print(semConexaoAgora() / 1000.0, 1); Serial.println(" s");
 
   Serial.print("Potenciometro: "); Serial.print(potAtual);
   Serial.print("   |   LED (botao do B): "); Serial.println(ledRemoto ? "aceso" : "apagado");
-  Serial.println("(comandos: r = zerar, s = tabela, e = erro de CRC)");
+  Serial.println("(comandos: r = zerar, s = tabela, e = erro de CRC, d = duplicado)");
 }
 
 // comandos pelo serial (usados pela interface)
@@ -352,6 +490,7 @@ void lerComando() {
         else if (cmd == 'h') modoInterface = false;
         else if (cmd == 's') mostrarTabela();
         else if (cmd == 'e') corromperProximo = true;
+        else if (cmd == 'd') duplicarProximo = true;
         else if (cmd == 'i') {
           if (valor >= 20 && valor <= 5000) intervalo = valor;
           Serial.print("EVT;intervalo = "); Serial.println(intervalo);
@@ -391,7 +530,7 @@ void setup() {
   Serial.println("EVT;ESP32 A iniciando");
   if (configurarRadio()) Serial.println("EVT;radio ok");
   else Serial.println("EVT;radio nao responde no SPI");
-  Serial.println("EVT;comandos: s=estatisticas r=zerar e=corromper i<ms> p<0-3> m<valor> m-1");
+  Serial.println("EVT;comandos: s=estatisticas r=zerar e=corromper d=duplicar i<ms> p<0-3> m<valor> m-1");
 }
 
 void loop() {

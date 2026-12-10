@@ -52,6 +52,7 @@
       <button class="sec" onclick="enviarCmd('A','s')">Tabela no serial</button>
       <button class="sec" onclick="enviarCmd('A','r')">Zerar</button>
       <button class="red" onclick="enviarCmd('A','e')">Injetar erro de CRC</button>
+      <button class="red" onclick="enviarCmd('A','d')">Injetar duplicado</button>
     </div>
     <div class="linha">Potenciômetro: <div class="barra"><div id="A_barra"></div></div> <b id="A_pot">-</b></div>
     <div class="linha">LED do A (botão do B): <div class="led" id="A_led"></div></div>
@@ -77,6 +78,7 @@
       <button class="sec" onclick="enviarCmd('B','s')">Tabela no serial</button>
       <button class="sec" onclick="enviarCmd('B','r')">Zerar</button>
       <button class="red" onclick="enviarCmd('B','e')">Injetar erro de CRC</button>
+      <button class="red" onclick="enviarCmd('B','d')">Injetar duplicado</button>
     </div>
     <div class="linha">Brilho do LED do B (pot do A): <div class="barra"><div id="B_barra"></div></div> <b id="B_brilho">-</b></div>
     <div class="linha">Botão do B: <b id="B_botao">-</b></div>
@@ -133,7 +135,8 @@ if (!('serial' in navigator)) document.getElementById('semSerial').style.display
 const nomes = [
   ['env', 'Enviados'], ['ok', 'Com ACK'], ['falha', 'Falhas'], ['taxa', 'Taxa entrega %'],
   ['lat', 'Latência média ms'], ['rx', 'Recebidos'], ['perd', 'Perdidos'], ['dup', 'Duplicados'],
-  ['crc', 'Erros CRC'], ['tmo', 'Timeouts'], ['rec', 'Reconexões'], ['latmax', 'Latência máx ms']
+  ['crc', 'Erros CRC'], ['tmo', 'Timeouts'], ['rec', 'Reconexões'], ['latmax', 'Latência máx ms'],
+  ['atr', 'Atrasados'], ['inv', 'Fora do protocolo'], ['fmax', 'Maior seq. de falhas'], ['semcon', 'Tempo sem conexão s']
 ];
 
 function log(txt) {
@@ -229,6 +232,8 @@ function atualizar(id, d) {
   nomes.forEach(([k, nome]) => {
     let v = d[k];
     if (k === 'lat' || k === 'latmax') v = (parseFloat(v) / 1000).toFixed(3);
+    if (k === 'semcon') v = (parseFloat(v) / 1000).toFixed(1);
+    if (v === undefined) v = '-';
     html += '<div class="stat"><span>' + nome + '</span><b>' + v + '</b></div>';
   });
   document.getElementById(id + '_stats').innerHTML = html;

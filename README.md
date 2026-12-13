@@ -239,15 +239,6 @@ Enviados pela interface ou direto no Monitor Serial (115200 baud, terminador de 
 4. Repita variando a distância e/ou a potência (**MIN → MAX**).
 5. Clique em **Exportar CSV** para gerar `testes_distancia_grupo2.csv` (separador `;`, decimal com vírgula, pronto para o Excel).
 
-### Resultados
-
-| Distância (m) | Potência | Taxa de entrega (%) | Latência média (ms) | Perdidos | Reconexões |
-|:-------------:|:--------:|:-------------------:|:-------------------:|:--------:|:----------:|
-| 1 | LOW | | | | |
-| 5 | LOW | | | | |
-| 10 | LOW | | | | |
-| 20 | LOW | | | | |
-
 ## 🛠️ Solução de problemas
 
 | Sintoma | Causa provável |
